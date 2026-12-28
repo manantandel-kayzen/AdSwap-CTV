@@ -13,7 +13,10 @@ A plan file lists versions to make from one creative. Every version starts from 
                 "position": {"over": "Sponsored by"}, "when": "all"}]},
     {"label": "no urgency tag", "edits": [{"op": "remove", "target": "ENDS FRIDAY 6PM"}]},
     {"label": "new call to action", "edits": [{"op": "replace_text", "target": "CALL NOW", "text": "Call toll free to learn more"}]},
-    {"label": "new end card", "edits": [{"op": "insert_clip", "file": "creatives/endcard.mp4", "range": "1:24-end"}]}
+    {"label": "new end card", "edits": [{"op": "insert_clip", "file": "creatives/endcard.mp4", "range": "1:24-end"}]},
+    {"label": "bigger yellow CALL NOW", "edits": [{"op": "restyle", "target": "CALL NOW", "scale": 1.2, "color": "yellow"}]},
+    {"label": "number moved up", "edits": [{"op": "move", "target": "1-888-672-0990", "position": {"dx": 0, "dy": -150}}]},
+    {"label": "captions", "edits": [{"op": "captions"}]}
   ]
 }
 ```
@@ -51,6 +54,23 @@ replace_text  change on-screen text, in the same look (font, colour, size matche
   fit         auto (default: smaller or two lines if it does not fit the space) | one_line
   case        as_written (default) | upper | lower
   color, font optional: override the matched colour / font
+restyle     change how existing on-screen text looks or where it sits (aliases: move, resize, recolor)
+  target      words of the element as the map shows them ("CALL NOW", "Sponsored by")
+  height_px   new letter height, or scale: 1.5 (x the original)      (default: as it is)
+  color, font new colour / font                                      (default: matched to the original)
+  position    where to put it: {"dx": 0, "dy": -120} (move by) | {"x": px, "y": px} | top / bottom / ...
+              (default: where it is)
+  box         keep (default: the element keeps its own tag / box) | none | "solid dark" | {"color":..,"opacity":..}
+  text        new words (default: the same words, read from the screen - check the plan)
+  range       only at these times (default: whenever it shows)
+captions    burned-in captions of what is said
+  source      speech (default: from the ad's sound - reuses the audit's transcript) | a .srt file
+  height_px   letter height (default 34) ; color (white) ; font (Arial Bold)
+  box         behind the text (default: 65% see-through black) | none | "solid dark" | {...}
+  max_chars   per line (default 32) ; lines per caption (default 2)
+  position    bottom (default) | top ; margin_px (default 60) ; moved up / down automatically to stay
+              clear of other on-screen text (avoid: false to keep the position exactly)
+  case        as_written (default) | upper ; range: only at these times
 insert_clip  replace a time range with a clip or picture (an end card), keeping the length
   file        path to a video or image
   range       "1:24-end" (or "84-89")
@@ -62,3 +82,11 @@ insert_clip  replace a time range with a clip or picture (an end card), keeping 
 - `plans/examples/tubi_test.json` - the Tubi guideline test: control + 7 versions (sponsor 2x, CALL NOW text, remove
   urgency tag, remove news banner, new end card, AI disclosure, all combined).
 - `plans/examples/disclosure_and_end_card.json` - a small two-version example.
+- `plans/examples/restyle_and_captions.json` - restyle in place, move an element, captions from speech or a .srt.
+
+## Checks that come with every edit
+- Added / changed text is readable (OCR) and does not cover other text - including text inside an inserted end card
+  (the original ad's text is treated as hidden while an inserted clip plays).
+- Text made bigger in place stays inside the free space between its neighbours on the same line (noted if it can't).
+- Captions are placed at the requested edge and moved up / down card by card to keep a clear margin from other
+  on-screen text and from other added text.

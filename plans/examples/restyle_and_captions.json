@@ -1,0 +1,12 @@
+{
+  "_what": "Restyle / move existing on-screen elements, and captions. Check the target words with: python3 -m adswap map <ad>",
+  "versions": [
+    {"label": "CALL NOW bigger and yellow", "edits": [{"op": "restyle", "target": "CALL NOW", "scale": 1.2, "color": "yellow"}]},
+    {"label": "sponsor line moved up 300 px", "edits": [{"op": "move", "target": "Sponsored by", "position": {"dx": 0, "dy": -300}}]},
+    {"label": "tag on its own dark box", "edits": [{"op": "restyle", "target": "ENDS FRIDAY 6PM", "text": "ENDS FRIDAY 6PM",
+                                                   "height_px": 50, "box": "solid dark"}]},
+    {"label": "captions from the speech", "edits": [{"op": "captions"}]},
+    {"label": "captions from a subtitle file", "edits": [{"op": "captions", "source": "creatives/captions.srt", "height_px": 38,
+                                                         "position": "bottom", "case": "upper"}]}
+  ]
+}

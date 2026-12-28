@@ -2,6 +2,14 @@
 
 Development history of the framework (the per-creative change logs are in `output/<name>/CHANGELOG.md`).
 
+## 0.5 - restyle, captions, smarter overlap check (Dec 2026)
+- `restyle` (also `move`, `resize`, `recolor`): change size, colour, font, words or place of existing on-screen
+  text; its own tag / box moves with it, or gets a new box / none. Growing in place stays clear of its neighbours.
+- `captions`: burned-in captions from the ad's speech (reuses the audit's transcript, or the same speech engines) or a
+  .srt file; short cards split at pauses / sentence ends; placed clear of other on-screen and added text.
+- Overlap check now sees inside inserted clips: the original's text counts as hidden while a clip plays, and the
+  clip's own text (e.g. an end card's heading and fine print) is read and checked against (the Tubi T8 issue).
+
 ## 0.4 - edits from plan files (Dec 2026)
 - `adswap edit` + plan files: several versions from one creative, each changing only its own edits.
 - Identical-encode mode: same codec / bitrate / frame rate / colour tags / frame count as the original, sound

@@ -51,7 +51,8 @@ python3 -m adswap edit creatives/<ad>.mp4 plans/<plan>.json --only 2,7   # only 
   `CHANGELOG.md`, and `workspace/<job>/qa_report.md`. The whole plan: `output/<name>/<plan>_versions.md`.
 - Checks on every version: same length / size / frame rate / codec, sound untouched, picture outside the edits
   unchanged, every edit present, added text readable (OCR), added text not covering other text (ad map).
-- Ops: `add_text` (text / bar with exact size, colour, box, position or "over" an on-screen element, and
+- Ops: `restyle` / `move` (change an existing element's size, colour, font, words or place), `captions`
+  (burned-in captions from the speech or a .srt), `add_text` (text / bar with exact size, colour, box, position or "over" an on-screen element, and
   times), `insert_clip` (replace a time range with a clip or picture, keeping the length), `remove` (erase an
   element - the text and the tag / box behind it - or a box of pixels, optionally only one colour) and
   `replace_text` (new words in the matched font, colour and size; longer text is made smaller / put on two lines).

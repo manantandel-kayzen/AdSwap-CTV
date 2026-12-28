@@ -10,7 +10,7 @@ again before saving it.
 |---|---|
 | **Number change** | new phone number on screen, in the presenter's voice (ElevenLabs) and on her lips (parked) |
 | **Guideline fixes** | number bar from the first frame, disclaimers, extra spoken mention, exact 89 / 119 s + end card, 30 fps / 1080p, TV loudness |
-| **Edits from a plan** | add text or a bar (any size, colour, position, timing), change on-screen text in the same look, remove a tag or banner, swap in an end card |
+| **Edits from a plan** | add text or a bar (any size, colour, position, timing), change on-screen text in the same look, restyle or move existing text, remove a tag or banner, burned-in captions, swap in an end card |
 | **Test sets** | several versions from one creative in one run, each identical to the original except for its own edit (same codec, bitrate, frame rate, length, sound) |
 
 Every run is saved as a new version (`output/<name>/<name>_vN.mp4`) with a before/after preview and a

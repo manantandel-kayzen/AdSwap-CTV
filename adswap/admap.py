@@ -75,6 +75,48 @@ def _join_words(lines):
     return out
 
 
+def elements_from_samples(samples, step_s, dur):
+    """[(t, [(text, conf, box)])] -> elements: the same text in the same place joined, with its time ranges."""
+    els = []
+    for t, lines in samples:
+        for tx, c, bx in lines:
+            best = None
+            for e in els:
+                if t - e["last_t"] > GAP_S + 3 * step_s:
+                    continue
+                if _iou(e["last_box"], bx) > 0.35 and _sim(e["last_text"], tx) >= 0.6:
+                    best = e
+                    break
+            if best is None:
+                best = {"texts": Counter(), "samples": [], "last_t": t, "last_box": bx, "last_text": tx}
+                els.append(best)
+            best["texts"][tx] += 1
+            best["samples"].append((t, bx, c))
+            best.update(last_t=t, last_box=bx, last_text=tx)
+    out = []
+    for i, e in enumerate(sorted(els, key=lambda e: e["samples"][0][0])):
+        runs, cur = [], [e["samples"][0]]
+        for s in e["samples"][1:]:
+            if s[0] - cur[-1][0] > GAP_S:
+                runs.append(cur); cur = [s]
+            else:
+                cur.append(s)
+        runs.append(cur)
+        rr = []
+        for r in runs:
+            bxs = np.array([s[1] for s in r])
+            last_t = samples[-1][0] if samples else 0
+            rr.append({"start": 0.0 if r[0][0] <= 1e-6 else max(0.0, r[0][0] - step_s / 2),
+                       "end": dur if r[-1][0] >= last_t - 1e-6 else min(dur, r[-1][0] + step_s / 2),
+                       "box": [float(bxs[:, 0].min()), float(bxs[:, 1].min()), float(bxs[:, 2].max()), float(bxs[:, 3].max())],
+                       "box_median": np.median(bxs, axis=0).round(1).tolist()})
+        text = e["texts"].most_common(1)[0][0]
+        hs = [s[1][3] - s[1][1] for s in e["samples"]]
+        out.append({"id": f"t{i + 1}", "text": text, "runs": rr, "seconds": round(sum(r["end"] - r["start"] for r in rr), 1),
+                    "height_px": round(float(np.median(hs)), 1), "conf": round(float(np.mean([s[2] for s in e["samples"]])), 3)})
+    return out
+
+
 def build(video, step_s=STEP_S, say=print, force=False):
     from .history import fingerprint
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -107,45 +149,7 @@ def build(video, step_s=STEP_S, say=print, force=False):
         if k % 40 == 0:
             say(f"  {t:.0f} s")
     p.wait()
-    # join readings into elements
-    els = []
-    for t, lines in samples:
-        for tx, c, bx in lines:
-            best = None
-            for e in els:
-                if t - e["last_t"] > GAP_S + 3 * step_s:
-                    continue
-                if _iou(e["last_box"], bx) > 0.35 and _sim(e["last_text"], tx) >= 0.6:
-                    best = e
-                    break
-            if best is None:
-                best = {"texts": Counter(), "samples": [], "last_t": t, "last_box": bx, "last_text": tx}
-                els.append(best)
-            best["texts"][tx] += 1
-            best["samples"].append((t, bx, c))
-            best.update(last_t=t, last_box=bx, last_text=tx)
-    dur = meta["duration"]
-    out = []
-    for i, e in enumerate(sorted(els, key=lambda e: e["samples"][0][0])):
-        runs, cur = [], [e["samples"][0]]
-        for s in e["samples"][1:]:
-            if s[0] - cur[-1][0] > GAP_S:
-                runs.append(cur); cur = [s]
-            else:
-                cur.append(s)
-        runs.append(cur)
-        rr = []
-        for r in runs:
-            bxs = np.array([s[1] for s in r])
-            last_t = samples[-1][0] if samples else 0
-            rr.append({"start": 0.0 if r[0][0] <= 1e-6 else max(0.0, r[0][0] - step_s / 2),
-                       "end": dur if r[-1][0] >= last_t - 1e-6 else min(dur, r[-1][0] + step_s / 2),
-                       "box": [float(bxs[:, 0].min()), float(bxs[:, 1].min()), float(bxs[:, 2].max()), float(bxs[:, 3].max())],
-                       "box_median": np.median(bxs, axis=0).round(1).tolist()})
-        text = e["texts"].most_common(1)[0][0]
-        hs = [s[1][3] - s[1][1] for s in e["samples"]]
-        out.append({"id": f"t{i + 1}", "text": text, "runs": rr, "seconds": round(sum(r["end"] - r["start"] for r in rr), 1),
-                    "height_px": round(float(np.median(hs)), 1), "conf": round(float(np.mean([s[2] for s in e["samples"]])), 3)})
+    out = elements_from_samples(samples, step_s, meta["duration"])
     M = {"file": str(video), "fingerprint": fp, "width": W, "height": H, "duration": dur, "step_s": step_s, "elements": out}
     cf.write_text(json.dumps(M, indent=1))
     return M

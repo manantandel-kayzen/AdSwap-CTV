@@ -22,6 +22,11 @@ from .history import Lineage, _now, fingerprint
 from .media import probe
 
 
+def _spans(h, n=3):
+    """'0:00-0:14, 1:22-1:29' for an ad-map element"""
+    return ", ".join(fmt_t(r["start"]) + "-" + fmt_t(r["end"]) for r in h["runs"][:n])
+
+
 def _base(L, v_of_file, from_v):
     if from_v:
         return 0 if str(from_v).lower() in ("original", "v0", "0") else int(str(from_v).lower().lstrip("v"))
@@ -68,7 +73,7 @@ def main(argv):
     print(f"{L.name}: {len(plan.versions)} version(s) from {base_label} ({base_file.name}: {meta['width']}x{meta['height']}, "
           f"{meta['fps']:.3f} fps, {fmt_t(meta['duration'])}, {meta['vcodec']} {(meta.get('v_bitrate') or 0) / 1e6:.2f} Mbit/s)")
     M = None
-    if any(e.op in ("add_text", "remove", "replace_text") for v in plan.versions for e in v.edits):
+    if any(e.op in ("add_text", "remove", "replace_text", "restyle", "captions") for v in plan.versions for e in v.edits):
         from .admap import build, find
         M = build(base_file)
     todo = []
@@ -88,7 +93,7 @@ def main(argv):
                         print(f"           text read from the screen: \"{hits[0]['text']}\"  (check the spelling)")
                     for h in hits[:3]:
                         r0 = h["runs"][0]
-                        print(f"           covers \"{h['text'][:50]}\"  ({', '.join(f'{fmt_t(r['start'])}-{fmt_t(r['end'])}' for r in h['runs'][:3])})")
+                        print(f"           covers \"{h['text'][:50]}\"  ({_spans(h)})")
                 else:
                     v.problem = v.problem or f"no on-screen text matches \"{e.over}\" (see: python3 -m adswap map {src})"
         if v.problem:
@@ -96,10 +101,12 @@ def main(argv):
             print("       -> version skipped until the plan is fixed")
             continue
         for e in v.edits:
-            if e.op in ("remove", "replace_text") and e.target and M is not None:
+            if e.op in ("remove", "replace_text", "restyle") and e.target and M is not None:
                 hits = find(M, e.target)
+                if hits and e.op == "restyle" and not e.text:
+                    print(f"           text read from the screen: \"{hits[0]['text']}\"  (give \"text\" to set it exactly)")
                 if hits:
-                    print(f"           finds " + ", ".join(f"\"{h['text'][:40]}\" ({', '.join(f'{fmt_t(r['start'])}-{fmt_t(r['end'])}' for r in h['runs'][:3])})" for h in hits[:3]))
+                    print("           finds " + ", ".join(f"\"{h['text'][:40]}\" ({_spans(h)})" for h in hits[:3]))
                 else:
                     v.problem = v.problem or f"no on-screen text matches \"{e.target}\" (see: python3 -m adswap map {src})"
         if v.problem and not getattr(v, "_shown", False):

@@ -238,8 +238,9 @@ def resolve_text_edit(E, M, meta):
     return placements, info, n2
 
 
-def clashes(pl, M, step_s=0.5):
-    """Other on-screen text the added box would cover (ignores the element it is meant to cover)."""
+def clashes(pl, M, step_s=0.5, strict=False, margin=0.8):
+    """Other on-screen text the added box would cover (ignores the element it is meant to cover).
+    strict: keep a clear margin around other text (captions), any touch counts."""
     if M is None:
         return []
     x0, y0, x1, y1 = pl["layer"].rect()
@@ -258,10 +259,13 @@ def clashes(pl, M, step_s=0.5):
             b = r["box"]
             if inside_target(b):
                 continue
+            if strict:
+                m_ = margin * (b[3] - b[1])     # clear space kept around other text (x its height)
+                b = (b[0] - m_, b[1] - m_, b[2] + m_, b[3] + m_)
             if b[0] >= x1 or b[2] <= x0 or b[1] >= y1 or b[3] <= y0:
                 continue
             inter = (min(x1, b[2]) - max(x0, b[0])) * (min(y1, b[3]) - max(y0, b[1]))
-            if inter < 0.15 * (b[2] - b[0]) * (b[3] - b[1]):
+            if not strict and inter < 0.15 * (b[2] - b[0]) * (b[3] - b[1]):
                 continue
             for a, z in pl["windows"]:
                 s, t = max(a, r["start"]), min(z, r["end"])
@@ -323,6 +327,69 @@ def _video_args(meta, encode):
     return a, codec
 
 
+def clip_elements(ins, meta, fps, step_s=0.5, say=print):
+    """On-screen text inside an inserted clip, as it will appear in the output (position after fitting, time in
+    the ad). The clip's last frame is held if it is shorter than its range."""
+    from .admap import _join_words, _ocr, elements_from_samples, MIN_CONF, norm as _n
+    W, H = meta["width"], meta["height"]
+    n = ins["f1"] - ins["f0"]
+    proc, _ = _clip_proc(ins["edit"], meta, n, matrix(meta))
+    fs = W * H * 3 // 2
+    every = max(1, int(round(step_s * fps)))
+    ocr = _ocr()
+    samples, last, k = [], None, 0
+    try:
+        while k < n:
+            b = proc.stdout.read(fs)
+            if len(b) < fs:
+                break
+            if k % every == 0:
+                a = np.frombuffer(b, np.uint8)
+                img = yuv_to_bgr(a[:W * H].reshape(H, W), a[W * H:W * H * 5 // 4].reshape(H // 2, W // 2),
+                                 a[W * H * 5 // 4:].reshape(H // 2, W // 2), meta)
+                lines = _join_words([(t, c, bx) for t, c, bx in ocr(img) if c >= MIN_CONF and _n(t)])
+                last = lines
+                samples.append(((ins["f0"] + k) / fps, lines))
+            k += 1
+    finally:
+        proc.stdout.close(); proc.wait()
+    t = (ins["f0"] + k) / fps
+    while last is not None and t < ins["f1"] / fps - 1e-6:        # short clip: last frame held
+        samples.append((t, last)); t += step_s
+    els = elements_from_samples(samples, step_s, meta["duration"])
+    for e in els:
+        e["id"] = "clip:" + e["id"]
+        for r in e["runs"]:
+            r["start"] = max(r["start"], ins["f0"] / fps); r["end"] = min(r["end"], ins["f1"] / fps)
+    return els
+
+
+def effective_map(M, inserts, meta, fps, say=print):
+    """What is on screen in the OUTPUT: the original's text except while an inserted clip covers it, plus the text
+    inside inserted clips. Used to check added text against what will really be under it."""
+    if M is None:
+        return None
+    if not inserts:
+        return M
+    cuts = [(x["f0"] / fps, x["f1"] / fps) for x in inserts]
+    els = []
+    for e in M["elements"]:
+        runs = []
+        for r in e["runs"]:
+            segs = [(r["start"], r["end"])]
+            for a, b in cuts:
+                segs = [x for s0, s1 in segs for x in ((s0, min(s1, a)), (max(s0, b), s1)) if x[1] - x[0] > 0.05]
+            runs += [dict(r, start=s0, end=s1) for s0, s1 in segs]
+        if runs:
+            els.append(dict(e, runs=runs))
+    for ins in inserts:
+        try:
+            els += clip_elements(ins, meta, fps, say=say)
+        except Exception as ex:
+            say(f"    (could not read the text in {Path(ins['edit'].file).name}: {ex})")
+    return dict(M, elements=els)
+
+
 def _minus(frames, cuts):
     """frame ranges minus other ranges (e.g. an inserted end card)"""
     out = []
@@ -332,6 +399,24 @@ def _minus(frames, cuts):
             segs = [x for s0, s1 in segs for x in ((s0, min(s1, c)), (max(s0, d), s1)) if x[1] > x[0]]
         out += segs
     return out
+
+
+def _prev_on_line(M, el, run, x_left):
+    """right edge of the nearest text to the left on the same line, while it shows"""
+    b = run["box"]
+    h = b[3] - b[1]
+    best = None
+    for e in M["elements"]:
+        if e is el:
+            continue
+        for r in e["runs"]:
+            c = r["box_median"]
+            if c[2] >= x_left + 2 or min(b[3], c[3]) - max(b[1], c[1]) < 0.3 * h:
+                continue
+            if min(r["end"], run["end"]) - max(r["start"], run["start"]) < 0.5:
+                continue
+            best = c[2] if best is None else max(best, c[2])
+    return best
 
 
 def _next_on_line(M, el, run, x_right):
@@ -352,12 +437,168 @@ def _next_on_line(M, el, run, x_right):
     return best
 
 
+def render_block(lines, font_file, idx, cap, color, box, align="center", line_gap=0.55):
+    """Lines of text (capital letters cap px tall), optionally on a box -> RGBA float (h, w, 4)."""
+    txt, cap_used = FILL.render_lines(lines, font_file, idx, cap, color, align=align, line_gap=line_gap)
+    if not box:
+        return txt, cap_used
+    pad = int(box.get("padding_px", max(6, 0.3 * cap_used)))
+    h, w = txt.shape[:2]
+    H2, W2 = h + 2 * pad, w + 2 * pad
+    H2, W2 = H2 + H2 % 2, W2 + W2 % 2
+    out = np.zeros((H2, W2, 4), np.float32)
+    out[..., :3] = np.array(box["color"], np.float32) / 255
+    out[..., 3] = box["opacity"]
+    at = np.zeros((H2, W2, 1), np.float32); at[pad:pad + h, pad:pad + w] = txt[..., 3:]
+    ct = np.zeros((H2, W2, 3), np.float32); ct[pad:pad + h, pad:pad + w] = txt[..., :3]
+    a = at + out[..., 3:] * (1 - at)
+    out[..., :3] = np.where(a > 0, (ct * at + out[..., :3] * out[..., 3:] * (1 - at)) / np.maximum(a, 1e-6), 0)
+    out[..., 3:] = a
+    return out, cap_used
+
+
+def _restyle_layer(E, j, roi, med, rgbs, g, gx, gy, col, ff, idx, fname, mask, rm, fr, meta, M):
+    """The element redrawn with the requested changes (size, colour, font, place, box, words)."""
+    W, H = meta["width"], meta["height"]
+    fps = meta["fps"]
+    old_text = j["el"]["text"]
+    text = E.text or old_text
+    if E.font_override:
+        ff, idx, fname = resolve_font(E.font_override)
+    fnt = ImageFont.truetype(ff, 100, index=idx)
+    full = fnt.getbbox(old_text); capb = fnt.getbbox("H")
+    cap0 = (gy.max() - gy.min() + 1) * (capb[3] - capb[1]) / max(1, full[3] - full[1])
+    cap = E.height_px if E.height_px_set else cap0 * E.scale if E.scale else cap0
+    color_ = E.color_override or col
+    # the box: kept (its own colour, measured) when the element moves / its box is redrawn; new; or none
+    box = None
+    if E.box_mode == "new":
+        box = E.box
+    elif E.box_mode == "keep" and (E.move is not None):
+        ring = mask & ~(cv2.dilate(g.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) if mask.shape == g.shape else None
+        bg_src = med[ring] if ring is not None and ring.any() else None
+        if bg_src is None:      # the mask is on the fill crop: measure on the detection area instead
+            gm = FILL.graphic_mask(med, np.zeros(med.shape[:2], np.float32), (gx.min(), gy.min(), gx.max() + 1, gy.max() + 1),
+                                   gy.max() - gy.min() + 1)
+            if gm is not None:
+                bg_src = med[gm & ~(cv2.dilate(g.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)]
+        if bg_src is not None and len(bg_src):
+            box = {"color": tuple(int(v) for v in np.median(bg_src, axis=0) * 255), "opacity": 1.0,
+                   "padding_px": int(max(6, 0.35 * cap))}
+    rgba, cap_used = render_block([text], ff, idx, cap, color_, box, align="left")
+    h_, w_ = rgba.shape[:2]
+    pad = int(box["padding_px"]) if box else 0
+    # where: same place (keeping the element's alignment) unless moved
+    tx0, ty0, tx1, ty1 = roi[0] + gx.min(), roi[1] + gy.min(), roi[0] + gx.max() + 1, roi[1] + gy.max() + 1
+    cx, cy = (tx0 + tx1) / 2, (ty0 + ty1) / 2
+    if cx < W / 3:
+        x = tx0 - pad
+    elif cx > 2 * W / 3:
+        x = tx1 + pad - w_
+    else:
+        x = cx - w_ / 2
+    y = cy - h_ / 2
+    mv = E.move or {}
+    space_note = None
+    if not mv:      # growing in place: stay inside the free space between the neighbours on the same line
+        gap = 0.5 * cap
+        nxt = _next_on_line(M, j["el"], j["run"], tx1)
+        prv = _prev_on_line(M, j["el"], j["run"], tx0)
+        lo = (prv + gap) if prv is not None else max(12, tx0 - 0.6 * cap)      # (no neighbour: stay near its edge)
+        hi = (nxt - gap) if nxt is not None else W - 12
+        if w_ > hi - lo:            # does not fit: grow only as much as fits (never onto the text next to it)
+            f = (hi - lo) / w_
+            asked = cap
+            cap = max(6.0, cap * f * 0.98)
+            rgba, cap_used = render_block([text], ff, idx, cap, color_, box, align="left")
+            h_, w_ = rgba.shape[:2]
+            x = cx - w_ / 2 if W / 3 <= cx <= 2 * W / 3 else x
+            y = cy - h_ / 2
+            space_note = (f"\"{text}\": {asked:.0f} px does not fit between the text around it - made "
+                          f"{cap_used} px, the largest that fits ({int(hi - lo)} px of room)")
+        x = min(max(x, lo), hi - w_)
+    if "dx" in mv:
+        x, y = x + mv["dx"], y + mv["dy"]
+    elif "x" in mv:
+        x, y = mv["x"], mv["y"]
+    elif "named" in mv:
+        x, y = _named_xy(mv["named"], w_, h_, W, H, E.margin_px)
+    x, y = int(np.clip(x, 0, W - w_)), int(np.clip(y, 0, H - h_))
+    lay = Layer(rgba, x, y, meta)
+    pl = {"layer": lay, "windows": [(f0 / fps, f1 / fps) for f0, f1 in fr], "frames": fr, "covers": [j["el"]["id"]],
+          "cover_boxes": [r2["box"] for r2 in j["el"]["runs"]], "edit": E}
+    pl["text"] = text                          # for the readability check
+    if space_note:
+        pl["note"] = space_note
+    what = [f"{cap_used} px letters (was {cap0:.0f} px)"]
+    if E.color_override: what.append("colour #" + "".join(f"{v:02X}" for v in color_))
+    if E.font_override: what.append(f"font {fname}")
+    if E.move: what.append(f"moved to x{x}, y{y}")
+    if box and E.box_mode != "keep": what.append("new box")
+    elif box: what.append("its box moved with it")
+    if E.box_mode == "none": what.append("box removed")
+    span = f"{fmt_t(fr[0][0] / fps)}-{fmt_t(fr[-1][1] / fps)}"
+    return pl, f"Restyled \"{old_text}\" -> \"{text}\", {span}: " + ", ".join(what)
+
+
+def caption_layers(E, src, meta, M_eff, others, fps, N, say=print):
+    """Captions edit -> overlay placements, one per caption card, kept clear of other text where possible."""
+    from .captions import make_cues, read_srt, transcript_words
+    W, H = meta["width"], meta["height"]
+    if E.source == "speech":
+        cues = make_cues(transcript_words(src, say), E.max_chars, E.max_lines)
+    else:
+        cues = read_srt(E.source)
+    if E.range:
+        cues = [dict(c, start=max(c["start"], E.range[0]), end=min(c["end"], E.range[1])) for c in cues
+                if c["end"] > E.range[0] and c["start"] < E.range[1]]
+    if E.case == "upper":
+        cues = [dict(c, lines=[l.upper() for l in c["lines"]]) for c in cues]
+    ff, idx, fname = resolve_font(E.font)
+    margins = [E.margin_px + k * 80 for k in range(6)] if E.avoid else [E.margin_px]
+    out, moved = [], 0
+    for c in cues:
+        rgba, cap_used = render_block(c["lines"], ff, idx, E.height_px, E.color, E.box)
+        h_, w_ = rgba.shape[:2]
+        x = (W - w_) // 2
+        chosen = None
+        for m in margins:
+            y = H - h_ - m if E.position == "bottom" else m
+            pl = {"layer": Layer(rgba, x, y, meta), "windows": [(c["start"], c["end"])], "covers": [], "edit": E,
+                  "kind": "caption", "text": " ".join(c["lines"])}
+            pl["frames"] = _frames(pl["windows"], fps, N)
+            busy = clashes(pl, M_eff, strict=True) or _hits_overlays(pl, others)
+            if not busy:
+                chosen = pl
+                break
+            if chosen is None or m == margins[0]:
+                first = pl
+        if chosen is None:
+            chosen = first
+            chosen["clash"] = clashes(chosen, M_eff, strict=True)
+        elif chosen["layer"].y != (H - h_ - margins[0] if E.position == "bottom" else margins[0]):
+            moved += 1
+        out.append(chosen)
+    return out, fname, moved
+
+
+def _hits_overlays(pl, others):
+    x0, y0, x1, y1 = pl["layer"].rect()
+    for o in others:
+        a0, b0, a1, b1 = o["layer"].rect()
+        if a0 >= x1 or a1 <= x0 or b0 >= y1 or b1 <= y0:
+            continue
+        if any(min(b, d) > max(a, c) for a, b in pl["frames"] for c, d in o["frames"]):
+            return True
+    return False
+
+
 def resolve_removals(version, M, meta, src, inserts, fps, N, say=print):
     """remove / replace_text edits -> (removals, text overlays, done lines, notes)"""
     W, H = meta["width"], meta["height"]
     jobs = []
     for E in version.edits:
-        if E.op not in ("remove", "replace_text"):
+        if E.op not in ("remove", "replace_text", "restyle"):
             continue
         if E.target:
             hits = find(M, E.target)
@@ -403,7 +644,15 @@ def resolve_removals(version, M, meta, src, inserts, fps, N, say=print):
         j["samples"] = sorted({int(round(t * fps)) for t in np.linspace(a2, b2, 9)} & set(range(N)))
         bx = j["box"]
         th = max(8.0, bx[3] - bx[1])
-        mode = "box" if j["E"].rbox else ("text" if j["E"].op == "replace_text" else j["E"].what)
+        E_ = j["E"]
+        if E_.rbox:
+            mode = "box"
+        elif E_.op == "replace_text":
+            mode = "text"
+        elif E_.op == "restyle":       # moving it or changing its box: the box goes too; otherwise only the letters
+            mode = "graphic" if (E_.move or E_.box_mode != "keep") else "text"
+        else:
+            mode = E_.what
         e = (64 if mode == "box" else 1.6 * th + 16 if mode == "text" else 4 * th + 80)
         j["mode"] = mode
         if mode == "graphic":            # banners can run the whole width: look across the picture
@@ -501,6 +750,11 @@ def resolve_removals(version, M, meta, src, inserts, fps, N, say=print):
                 notes.append(f"{label}: no close font match - using {fname}")
             else:
                 fname = " ".join(ImageFont.truetype(ff, 20, index=idx).getname())
+        if E.op == "restyle":
+            pl, line = _restyle_layer(E, j, roi, med, rgbs, g, gx, gy, col, ff, idx, fname, mask, rm, fr, meta, M)
+            overlays.append(pl)
+            done.append(line)
+            continue
         # cap height of the old letters (their full height includes any descenders)
         fnt = ImageFont.truetype(ff, 100, index=idx)
         full = fnt.getbbox(old_text); capb = fnt.getbbox("H")
@@ -558,7 +812,6 @@ def make_version(src, version, out_path, M, job_dir, encode="match", say=print):
             for pl in pls:
                 pl["frames"] = _frames(pl["windows"], fps, N)
                 pl["edit"] = E
-                pl["clash"] = clashes(pl, M)
                 overlays.append(pl)
             rep["notes"] += notes
             rep["edits"].append({"what": E.describe(), "font": info["font"], "cap_height_px": info["cap_height_px"],
@@ -579,14 +832,33 @@ def make_version(src, version, out_path, M, job_dir, encode="match", say=print):
             rep["done"].append(E.describe())
 
     # removals / text replacements (after inserts are known: they never paint over an inserted clip)
+    # what will really be on screen (original text hidden under inserted clips + the clips' own text)
+    M_eff = effective_map(M, inserts, meta, fps, say)
     removals, rep_overlays, rdone, rnotes = resolve_removals(version, M, meta, src, inserts, fps, N, say)
     overlays = rep_overlays + overlays            # replaced text first, added text on top
+    for pl in overlays:
+        strict = pl.get("edit") is not None and pl["edit"].op in ("restyle", "replace_text")
+        pl["clash"] = clashes(pl, M_eff, strict=strict, margin=0.25)
+    for E in version.edits:
+        if E.op != "captions":
+            continue
+        caps, fname, moved = caption_layers(E, src, meta, M_eff, overlays, fps, N, say)
+        for pl in caps:
+            pl.setdefault("clash", [])
+        overlays += caps
+        rep["done"].append(f"Captions: {len(caps)} cards, {E.height_px} px, font {fname}"
+                           + (f"; {moved} moved up / down to stay clear of other text" if moved else ""))
     rep["done"] += rdone
     rep["notes"] += rnotes
 
     # QA sample frames: spread over the ad + inside every edit
     qa_idx = set(np.linspace(0, N - 1, QA_SAMPLES).round().astype(int).tolist())
+    ncap = 0
     for pl in overlays:
+        if pl.get("kind") == "caption":
+            ncap += 1
+            if ncap > 3:
+                continue
         for a, b in pl["frames"][:3]:
             if b > a:
                 qa_idx |= {a, (a + b) // 2}
@@ -748,8 +1020,35 @@ def make_version(src, version, out_path, M, job_dir, encode="match", say=print):
     except Exception:
         rep["notes"].append("OCR not available - readability of added text not checked")
     seen = set()
+    caps = [pl for pl in overlays if pl.get("kind") == "caption"]
+    if caps:
+        busy = [pl for pl in caps if pl.get("clash")]
+        chk("captions clear of other text", not busy,
+            f"{len(caps) - len(busy)} of {len(caps)} cards clear" + (f"; e.g. {busy[0]['clash'][0]}" if busy else ""))
+        if ocr is not None:
+            from difflib import SequenceMatcher
+            sims = []
+            for pl in caps[:3]:
+                k = next(((a + b) // 2 for a, b in pl["frames"] if b > a), None)
+                fr_ = read_frames_yuv(out_path, [k], meta).get(k) if k is not None else None
+                if fr_ is None:
+                    continue
+                x0, y0, x1, y1 = pl["layer"].rect()
+                res, _ = ocr(yuv_to_bgr(*fr_, meta))
+                got = " ".join(t for bx_, t, sc in sorted(res or [], key=lambda z: (z[0][0][1] // 20, z[0][0][0]))
+                               if float(sc) > 0.5 and x0 - 4 <= sum(p_[0] for p_ in bx_) / 4 <= x1 + 4
+                               and y0 - 4 <= sum(p_[1] for p_ in bx_) / 4 <= y1 + 4)
+                sims.append(SequenceMatcher(None, norm(got), norm(pl["text"])).ratio())
+            if sims:
+                chk("captions readable", min(sims) >= 0.75, f"OCR matches the first {len(sims)} cards at "
+                    + ", ".join(f"{v:.0%}" for v in sims))
     for pl in overlays:
+        if pl.get("kind") == "caption":
+            continue
         E = pl["edit"]
+        ptxt = pl.get("text") or E.text
+        if pl.get("note"):
+            rep["notes"].append(pl["note"])
         k = next(((a + b) // 2 for a, b in pl["frames"] if b > a), None)     # middle of the first showing
         if k is None:
             continue
@@ -776,22 +1075,22 @@ def make_version(src, version, out_path, M, job_dir, encode="match", say=print):
                         inside.append((min(ys_) // 20, min(xs_), t))
                 if inside:
                     read = " ".join(t for _, _, t in sorted(inside))
-                    sim = SequenceMatcher(None, norm(read), norm(E.text)).ratio()
+                    sim = SequenceMatcher(None, norm(read), norm(ptxt)).ratio()
                 for sc_ in ((1.0, 1.5, 0.75) if sim < 0.8 else ()):     # then crops at a few scales
                     img = base if sc_ == 1.0 else cv2.resize(base, None, fx=sc_, fy=sc_, interpolation=cv2.INTER_CUBIC)
                     res, _ = ocr(img)
                     r_ = " ".join(t for _, t, sc in sorted(res or [], key=lambda z: (z[0][0][1] // 20, z[0][0][0]))
                                   if float(sc) > 0.5)
-                    s_ = SequenceMatcher(None, norm(r_), norm(E.text)).ratio()
+                    s_ = SequenceMatcher(None, norm(r_), norm(ptxt)).ratio()
                     if s_ > sim:
                         read, sim = r_, s_
                     if sim >= 0.8:
                         break
-                chk(f"added text readable: \"{E.text[:40]}\"", sim >= 0.8, f"OCR reads \"{read[:60]}\" ({sim:.0%} match)")
+                chk(f"added text readable: \"{ptxt[:40]}\"", sim >= 0.8, f"OCR reads \"{read[:60]}\" ({sim:.0%} match)")
         if pl["clash"]:
-            chk(f"added text clear of other text: \"{E.text[:40]}\"", False, "; ".join(pl["clash"][:4]))
+            chk(f"added text clear of other text: \"{ptxt[:40]}\"", False, "; ".join(pl["clash"][:4]))
         else:
-            chk(f"added text clear of other text: \"{E.text[:40]}\"", True, "no other on-screen text under it")
+            chk(f"added text clear of other text: \"{ptxt[:40]}\"", True, "no other on-screen text under it")
         if E.over:
             rep["notes"].append(f"\"{E.over}\" covered at x{x0} y{y0} ({x1 - x0}x{y1 - y0} px)")
 
@@ -832,10 +1131,10 @@ def make_version(src, version, out_path, M, job_dir, encode="match", say=print):
     for rm in [r for r in removals if r.edit.op == "remove"][:3]:
         a, b = rm.frames[0]
         prev_frames.append(((a + b) // 2, f"Remove {rm.label}"[:70]))
-    for pl in overlays[:4]:
+    for pl in [p_ for p_ in overlays if p_.get("kind") != "caption"][:4] + [p_ for p_ in overlays if p_.get("kind") == "caption"][:1]:
         k = next(((a + b) // 2 for a, b in pl["frames"] if b > a), None)
         if k is not None:
-            prev_frames.append((k, pl["edit"].describe()[:70]))
+            prev_frames.append((k, (f"Caption: {pl['text']}" if pl.get("kind") == "caption" else pl["edit"].describe())[:70]))
     for ins in inserts[:2]:
         prev_frames.append(((ins["f0"] + ins["f1"]) // 2, ins["edit"].describe()[:70]))
     if prev_frames:
