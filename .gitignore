@@ -1,0 +1,29 @@
+# --- secrets ---
+.env
+*.env
+!.env.example
+
+# --- working data (never in git: client creatives, renders, caches) ---
+creatives/*
+!creatives/README.md
+workspace/
+output/
+batch_runs/
+logs/
+models/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.m4a
+*.part
+
+# --- python / editors / OS ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store

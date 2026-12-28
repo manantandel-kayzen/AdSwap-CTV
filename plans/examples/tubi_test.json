@@ -1,0 +1,40 @@
+{
+  "from": "original",
+  "versions": [
+    {"label": "1 control", "edits": []},
+
+    {"label": "2 sponsor line 2x on dark bar",
+     "edits": [{"op": "add_text", "text": "Sponsored by: burialshieldus.com", "height_px": 40, "color": "white",
+                "box": "solid dark", "position": {"over": "Sponsored by burialshieldus"}, "when": "all"}]},
+
+    {"label": "3 CALL NOW -> Call toll free to learn more",
+     "edits": [{"op": "replace_text", "target": "CALL NOW", "text": "Call toll free to learn more"}]},
+
+    {"label": "4 no ENDS FRIDAY 6PM",
+     "edits": [{"op": "remove", "target": "ENDS FRIDAY 6PM"}]},
+
+    {"label": "5 no BREAKING NEWS banner",
+     "edits": [{"op": "remove", "target": "BREAKING NEWS"},
+               {"op": "remove", "box": [60, 996, 480, 1040], "only_color": "#06129C", "range": "1:22-end"}]},
+
+    {"label": "6 new end card 1:24-1:29",
+     "edits": [{"op": "insert_clip", "file": "creatives/tubiendcard.mp4", "range": "1:24-end", "audio": "keep"}]},
+
+    {"label": "7 AI performer disclosure",
+     "edits": [{"op": "add_text", "text": "This advertisement contains an AI-generated performer", "height_px": 40,
+                "color": "white", "box": {"color": "#000000", "opacity": 0.8}, "position": "bottom", "margin_px": 200,
+                "when": ["0:00-0:13", "1:22-end"]}]},
+
+    {"label": "8 all of 2-7",
+     "edits": [{"op": "insert_clip", "file": "creatives/tubiendcard.mp4", "range": "1:24-end", "audio": "keep"},
+               {"op": "replace_text", "target": "CALL NOW", "text": "Call toll free to learn more"},
+               {"op": "remove", "target": "ENDS FRIDAY 6PM"},
+               {"op": "remove", "target": "BREAKING NEWS"},
+               {"op": "remove", "box": [60, 996, 480, 1040], "only_color": "#06129C", "range": "1:22-end"},
+               {"op": "add_text", "text": "Sponsored by: burialshieldus.com", "height_px": 40, "color": "white",
+                "box": "solid dark", "position": {"over": "Sponsored by burialshieldus"}, "when": "all"},
+               {"op": "add_text", "text": "This advertisement contains an AI-generated performer", "height_px": 40,
+                "color": "white", "box": {"color": "#000000", "opacity": 0.8}, "position": "bottom", "margin_px": 200,
+                "when": ["0:00-0:13", "1:22-end"]}]}
+  ]
+}

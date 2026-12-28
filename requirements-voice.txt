@@ -1,0 +1,7 @@
+# Voice changes (06_audio_replace / 06c extra mention). Install on top of requirements.txt.
+demucs
+audiotsm
+audio-separator[cpu]
+speechmos
+deepfilternet
+speechbrain

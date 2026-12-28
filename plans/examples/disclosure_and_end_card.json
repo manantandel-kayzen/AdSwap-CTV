@@ -1,0 +1,11 @@
+{
+  "_what": "Small example: two versions from the original - an AI disclosure line, and a new end card.",
+  "versions": [
+    {"label": "AI disclosure",
+     "edits": [{"op": "add_text", "text": "This advertisement contains an AI-generated performer", "height_px": 40,
+                "color": "white", "box": {"color": "#000000", "opacity": 0.8}, "position": "bottom", "margin_px": 200,
+                "when": ["0:00-0:13", "1:22-end"]}]},
+    {"label": "new end card",
+     "edits": [{"op": "insert_clip", "file": "creatives/endcard.png", "range": "1:24-end", "audio": "keep"}]}
+  ]
+}

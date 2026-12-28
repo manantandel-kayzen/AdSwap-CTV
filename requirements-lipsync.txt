@@ -1,0 +1,14 @@
+# Lip sync (06b) - heavy; parked for now, will move to a cloud GPU. Install on top of requirements.txt.
+diffusers==0.32.2
+transformers>=4.39
+accelerate
+einops
+omegaconf
+mediapipe
+huggingface_hub
+insightface
+onnxruntime
+kornia
+DeepCache
+imageio
+decord

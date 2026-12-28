@@ -1,0 +1,14 @@
+{
+  "_comment": "Static input for one creative + campaign. Later this will come from a prompt/form.",
+  "creative": "samples/my_ad.mp4",
+  "campaign_name": "medicare-grocery-test",
+  "new_number": "1-800-987-6543",
+  "sponsor_domain": "dailysavingswithus.com",
+  "disclaimers": [
+    "Not affiliated with or endorsed by any government agency.",
+    "Paid Advertisement."
+  ],
+  "target_length_s": "auto",
+  "qualifiers": ["Ages 50-80", "No medical exam"],
+  "talent_consent": true
+}

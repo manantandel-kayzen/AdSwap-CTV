@@ -1,0 +1,27 @@
+# Core: command line, checks (audit), on-screen number swap, plan-file edits (add / replace / remove text, end cards)
+# Also needs ffmpeg on the PATH (brew install ffmpeg). Python 3.11+ (developed on 3.13).
+jupyter
+nbclient
+nbformat
+ipykernel
+numpy
+opencv-python
+pillow
+matplotlib
+tqdm
+psutil
+scenedetect
+soundfile
+scipy
+librosa
+pyloudnorm
+phonenumbers
+rapidocr_onnxruntime
+certifi
+requests
+python-dotenv
+# speech recognition (one of these; Mac: mlx-audio or mlx-whisper)
+mlx-audio; sys_platform == "darwin"
+faster-whisper; sys_platform != "darwin"
+# removal fills over moving footage (LaMa model downloads on first use)
+torch
